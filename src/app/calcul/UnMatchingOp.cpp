@@ -13,6 +13,7 @@
 #include <epg/tools/StringTools.h>
 #include <epg/tools/TimeTools.h>
 #include <epg/tools/FilterTools.h>
+#include <ome2/feature/sql/NotDestroyedTools.h>
 
 
 namespace app
@@ -78,17 +79,21 @@ namespace app
 			
 			// app parameters
 			params::ThemeParameters *themeParameters = params::ThemeParametersS::getInstance();
-			std::string refTableName = themeParameters->getValue(TABLE_REF_NAME).toString();
-			std::string listAttrWName = themeParameters->getValue(LIST_ATTR_W).toString();
-			//std::string listAttrJsonName = themeParameters->getValue(LIST_ATTR_JSON).toString();
-			_setListToSetAttr(listAttrWName, _sAttrNameW, "/");
-			//_setListToSetAttr(listAttrJsonName, _sAttrNameJson, "/");
+			std::string const listAttrSeparator = themeParameters->getValue(LIST_ATTR_SEPARATOR).toString();
+			std::string const listAttrJsonName = themeParameters->getValue(LIST_ATTR_JSON).toString();
+			std::string const listAttrWName = themeParameters->getValue(LIST_ATTR_W).toString();
 
 			//--
 			_fsEdgeW = context->getDataBaseManager().getFeatureStore(edgeTableName, idName, geomName);
-			_fsRef= context->getDataBaseManager().getFeatureStore(refTableName, idName, geomName);
 
 			//--
+			_attrMerger = new ome2::calcul::utils::AttributeMerger(
+				listAttrWName,
+				listAttrJsonName,
+				countryCodeName,
+				listAttrSeparator,
+				"#"
+			);
 
 			//--
 			_logger->log(epg::log::INFO, "[END] initialization: " + epg::tools::TimeTools::getTime());
@@ -97,7 +102,7 @@ namespace app
 		///
 		///
 		///
-		void UnMatchingOp::_compute()  {
+		void UnMatchingOp::_compute() {
 			//--
 			epg::Context *context = epg::ContextS::getInstance();
 
@@ -118,108 +123,42 @@ namespace app
 
 			boost::progress_display display(_fsEdgeW->numFeatures(), std::cout, "[ UNMATCHING ]\n");
 
-			ign::feature::FeatureIteratorPtr itEdgeW= _fsEdgeW->getFeatures(ign::feature::FeatureFilter());
-			while (itEdgeW->hasNext()) {
-				ign::feature::Feature fEdgW = itEdgeW->next();
+			ign::feature::FeatureIteratorPtr itEdgeW = _fsEdgeW->getFeatures(ign::feature::FeatureFilter());
+			while (itEdgeW->hasNext()) 
+			{
 				++display;
+
+				ign::feature::Feature fEdgW = itEdgeW->next();
 				std::string countryCodeEdgW = fEdgW.getAttribute(countryCodeName).toString();
-				if (countryCodeEdgW.find("#") == std::string::npos) {
+
+				//DEBUG
+				std::string id = fEdgW.getId();
+				_logger->log(epg::log::DEBUG, id);
+
+				if (countryCodeEdgW.find("#") == std::string::npos)
+				{
 					idEdg2delete.insert(fEdgW.getId());
 					continue;
 				}
 
-				size_t nposCountry = _getPosCountryCode(countryCodeEdgW);
+				std::map<std::string, ign::feature::Feature> mCountryFeat;
+				_attrMerger->unMerge(fEdgW, mCountryFeat);
 
-				std::string natIdEdgW = fEdgW.getAttribute(natIdName).toString();
+				mCountryFeat.erase(_countryCode);
 
-				std::vector<std::string> vNatIdEdgW;
-				epg::tools::StringTools::Split(natIdEdgW, "#", vNatIdEdgW);
-				std::string natIdEdgAttrRef = vNatIdEdgW[vNatIdEdgW.size() - 1 - nposCountry];
+				ign::feature::Feature mergedFeat = _attrMerger->merge(mCountryFeat);
 
-				ign::feature::FeatureIteratorPtr itRef = _fsRef->getFeatures(ign::feature::FeatureFilter(natIdName + "='"+ natIdEdgAttrRef+"'"));
-
-				if (!itRef->hasNext()) {
-					//pas de ref donc unmatch autrement?
-					_logger->log(epg::log::WARN, "pas d'objet trouve dans Ref avec le "+ natIdEdgW +" : " + natIdEdgAttrRef);
-					continue;
-				}
-				
-				//si plusieurs obj?
-				ign::feature::Feature fRef = itRef->next();
-
-				for (size_t i = 0; i < vAttrNames.size(); ++i) {
-					std::string attrName = vAttrNames[i];
-					if (_sAttrNameW.find(attrName) != _sAttrNameW.end()) 
-						continue;
-					fEdgW.setAttribute(attrName, fRef.getAttribute(attrName));
-				}
-
-				/*
-				for (size_t i = 0; i < vAttrNames.size(); ++i) {
-					std::string attrUnmatchedValue;
-					std::string attrName = vAttrNames[i];
-
-					if (_sAttrNameW.find(attrName) != _sAttrNameW.end()) 
-						continue;
-
-					if (_sAttrNameJson.find(attrName) != _sAttrNameJson.end()) {
-						//suppr de la npos valeur si plusieurs ?
-						continue;
-					}
-
-					std::string attr2unMatched = fEdgW.getAttribute(attrName).toString();
-
-					std::vector<std::string> vAttrib2unmatch;
-					epg::tools::StringTools::Split(attr2unMatched, "#", vAttrib2unmatch);
-
-					if (vAttrib2unmatch.size() < 2)
-						continue;
-					else
-						fEdgW.setAttribute(attrName,ign::data::String(vAttrib2unmatch[nposCountry]));
-
-				}*/
-
-				_fsEdgeW->modifyFeature(fEdgW);
+				mergedFeat.setId(fEdgW.getId());
+				_fsEdgeW->modifyFeature(mergedFeat);
 			}	
 
 			boost::progress_display display2(idEdg2delete.size(), std::cout, "[ DELETE COUNTRY BEFORE UP ]\n");
-			for (std::set<std::string>::const_iterator sit = idEdg2delete.begin(); sit != idEdg2delete.end(); ++sit) {
+			for (std::set<std::string>::const_iterator sit = idEdg2delete.begin(); sit != idEdg2delete.end(); ++sit)
+			{
 				++display2;
 				_fsEdgeW->deleteFeature(*sit);
 			}
 
 		}
-
-
-		///
-		///
-		///
-
-		void UnMatchingOp::_setListToSetAttr(
-			std::string& listAttrName,
-			std::set<std::string>& setAttrName,
-			std::string separator
-		) {
-			std::vector<std::string> vAttrName;
-			epg::tools::StringTools::Split(listAttrName, separator, vAttrName);
-			for (size_t i = 0; i < vAttrName.size(); ++i) {
-				setAttrName.insert(vAttrName[i]);
-			}
-		}
-
-
-		///
-	///
-	///
-		size_t UnMatchingOp::_getPosCountryCode(std::string countryCodeDouble) {
-			std::vector<std::string> vCountryCodeByParts;
-			epg::tools::StringTools::Split(countryCodeDouble, "#", vCountryCodeByParts);
-			if (vCountryCodeByParts[0] == _countryCode)
-				return 0;
-			return 1;
-		}
-
-		
-
 	}
 }

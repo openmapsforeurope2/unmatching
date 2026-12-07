@@ -8,6 +8,7 @@
 //EPG
 #include <epg/log/EpgLogger.h>
 #include <epg/log/ShapeLogger.h>
+#include <ome2/calcul/utils/AttributeMerger.h>
 
 
 namespace app{
@@ -40,7 +41,6 @@ namespace calcul{
 	private:
 		//--
 		ign::feature::sql::FeatureStorePostgis*                  _fsEdgeW;
-		ign::feature::sql::FeatureStorePostgis*                  _fsRef;
 		//--
 		epg::log::EpgLogger*                                     _logger;
 		//--
@@ -48,10 +48,9 @@ namespace calcul{
 		//--
 		std::string                                              _countryCode;
 		//--
-		bool                                                     _verbose;
-
+		ome2::calcul::utils::AttributeMerger*                    _attrMerger;
 		//--
-		std::set<std::string>									_sAttrNameW;
+		bool                                                     _verbose;
 
 
 	private:
@@ -61,17 +60,6 @@ namespace calcul{
 
 		//--
 		void _compute() ;
-
-
-		//--
-		void _setListToSetAttr(
-			std::string& listAttrName,
-			std::set<std::string>& setAttrName,
-			std::string separator
-		);
-
-		//--
-		size_t _getPosCountryCode(std::string countryCodeDouble);
     };
 
 }

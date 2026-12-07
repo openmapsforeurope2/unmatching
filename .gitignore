@@ -1,8 +1,9 @@
 bin
-build-unix
+Debug
+Release
 log.txt
-log
+log*
 gmon.out
 core
 config/db_conf*
-!config/config/db_conf.ini
+!config/db_conf.ini.template

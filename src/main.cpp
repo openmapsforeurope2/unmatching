@@ -26,6 +26,8 @@ int main(int argc, char *argv[])
 	std::string     logDirectory = "";
 	std::string     epgParametersFile = "";
 	std::string     themeParametersFile = "";
+    std::string     table = "";
+    std::string     suffix = "";
 	std::string     countryCode = "";
 	bool            verbose = true;
 
@@ -33,7 +35,8 @@ int main(int argc, char *argv[])
     desc.add_options()
         ("help", "produce help message")
         ("c" , po::value< std::string >(&epgParametersFile)     , "conf file" )
-        ("cc" , po::value< std::string >(&countryCode)          , "country code" )
+        ("t" , po::value< std::string >(&table)                 , "table" )
+        ("s" , po::value< std::string >(&suffix)                , "working table suffix" )
     ;
 
     //main log
@@ -45,18 +48,33 @@ int main(int argc, char *argv[])
     int returnValue = 0;
     try{
 
+         po::parsed_options parsed = po::command_line_parser(argc, argv)
+                                    .options(desc)
+                                    .allow_unregistered()
+                                    .run();
+
         po::variables_map vm;
-        int style = po::command_line_style::default_style & ~po::command_line_style::allow_guessing;
-        po::store( po::parse_command_line( argc, argv, desc, style ), vm );
-        po::notify( vm );    
+        po::store( parsed, vm );
+        po::notify( vm );
 
         if ( vm.count( "help" ) ) {
             std::cout << desc << std::endl;
             return 1;
         }
 
-        if( countryCode == "" )
-            IGN_THROW_EXCEPTION("missing country code");
+        // Récupérer les arguments libres (non reconnus)
+        std::vector<std::string> countries = po::collect_unrecognized(parsed.options, po::include_positional);
+
+        if ( countries.size() > 1 ) {
+            std::string mError = "spécifier un seul code pays en argument";
+            IGN_THROW_EXCEPTION(mError);
+        }
+        countryCode = countries.front();
+
+        if( suffix == "" )
+            IGN_THROW_EXCEPTION("missing suffix");
+        if( table == "" )
+            IGN_THROW_EXCEPTION("missing table");
 
         //parametres EPG
 		context->loadEpgParameters( epgParametersFile );
@@ -90,14 +108,17 @@ int main(int argc, char *argv[])
 		//theme parameters
 		themeParametersFile = context->getConfigParameters().getValue(THEME_PARAMETER_FILE).toString();
 		app::params::ThemeParameters* themeParameters = app::params::ThemeParametersS::getInstance();
-        epg::params::tools::loadParams(*themeParameters, themeParametersFile);
+        epg::params::tools::loadParams(*themeParameters, themeParametersFile, table);
 
         //info de connection db
-        context->loadEpgParameters( themeParameters->getValue(DB_CONF_FILE).toString() );        
-
+        context->loadEpgParameters( themeParameters->getValue(DB_CONF_FILE).toString() );
+        
+        //tables de travail
+        std::string tableName = table + themeParameters->getValue(TABLE_WK_SUFFIX).toString() + "_" + suffix;
+        context->getEpgParameters().setParameter(EDGE_TABLE, ign::data::String(tableName));
+        
 		//set BDD search path
-		context->getDataBaseManager().setSearchPath(themeParameters->getValue(WORKING_SCHEMA).toString());
-        context->getDataBaseManager().addSchemaToSearchPath(themeParameters->getValue(REF_SCHEMA).toString());
+        context->getDataBaseManager().setSearchPath(themeParameters->getParameter(SCHEMA_WK).getValue().toString());
 
         
 		logger->log(epg::log::INFO, "[START UNMATCHING PROCESS ] " + epg::tools::TimeTools::getTime());
@@ -107,7 +128,6 @@ int main(int argc, char *argv[])
 
 		logger->log(epg::log::INFO, "[END UNMATCHING PROCESS ] " + epg::tools::TimeTools::getTime());
 	
-
     }
     catch( ign::Exception &e )
     {
@@ -129,6 +149,7 @@ int main(int argc, char *argv[])
     epg::ContextS::kill();
     epg::log::EpgLoggerS::kill();
     epg::log::ShapeLoggerS::kill();
+    epg::params::EpgParametersS::kill();
     app::params::ThemeParametersS::kill();
     
     logFile.close();
